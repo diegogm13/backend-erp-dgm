@@ -1,0 +1,9 @@
+{
+  "name": "erp-dgm-backend",
+  "version": "1.0.0",
+  "description": "Shared dependencies for ERP-DGM backend services",
+  "private": true,
+  "dependencies": {
+    "@supabase/supabase-js": "^2.103.0"
+  }
+}
