@@ -35,15 +35,33 @@ async function ticketsRoutes(fastify) {
 
     // GET /tickets?grupoId= — tickets de un grupo
     fastify.get('/', async (request, reply) => {
-        if (!request.user.permissions.includes('ticket:view')) {
-            return reply.code(403).send(fail('Sin permiso', 'TS', 403))
+        const { grupoId, mine } = request.query
+
+        // Verificar si tiene permiso para este grupo específico (Modelo Estricto: el grupo manda)
+        const groupPerms = request.user.groupPermissions?.[String(grupoId)] ?? []
+        
+        if (grupoId) {
+            if (!groupPerms.includes('ticket:view')) {
+                return reply.code(403).send(fail('Sin permiso para ver este grupo (se requiere ticket:view en el grupo)', 'TS', 403))
+            }
+        } else {
+            // Si no hay grupoId, se requiere permiso global
+            if (!request.user.permissions.includes('ticket:view')) {
+                return reply.code(403).send(fail('Sin permiso global para ver tickets', 'TS', 403))
+            }
         }
-        const { grupoId } = request.query
+
         let query = supabase
             .from('tickets')
             .select('id, titulo, descripcion, estado_id, ticket_estados(nombre), prioridad, asignado_a, creador_id, fecha_creacion, fecha_limite, grupo_id')
 
         if (grupoId) query = query.eq('grupo_id', grupoId)
+
+        // ?mine=true → tickets donde el usuario es asignado O creador
+        if (mine === 'true') {
+            const uid = request.user.userId
+            query = query.or(`asignado_a.eq.${uid},creador_id.eq.${uid}`)
+        }
 
         const { data, error } = await query
         if (error) return reply.code(500).send(fail('Error al obtener tickets', 'TS', 500))
@@ -54,10 +72,12 @@ async function ticketsRoutes(fastify) {
     fastify.post('/', {
         schema: { body: createTicketBody },
     }, async (request, reply) => {
-        if (!request.user.permissions.includes('ticket:add')) {
-            return reply.code(403).send(fail('Sin permiso', 'TS', 403))
-        }
         const { titulo, descripcion, prioridad, asignado_a, fecha_limite, grupo_id } = request.body
+        const groupPerms = request.user.groupPermissions?.[String(grupo_id)] ?? []
+ 
+        if (!groupPerms.includes('ticket:add')) {
+            return reply.code(403).send(fail('Sin permiso para añadir tickets en este grupo (se requiere ticket:add en el grupo)', 'TS', 403))
+        }
 
         // estado_id 1 = Pendiente por defecto
         const { data, error } = await supabase
@@ -90,9 +110,22 @@ async function ticketsRoutes(fastify) {
     fastify.put('/:id', {
         schema: { body: updateTicketBody },
     }, async (request, reply) => {
-        if (!request.user.permissions.includes('ticket:edit')) {
-            return reply.code(403).send(fail('Sin permiso', 'TS', 403))
+        // Fetch ticket first to check ownership and group
+        const { data: existing } = await supabase
+            .from('tickets')
+            .select('creador_id, grupo_id')
+            .eq('id', request.params.id)
+            .single()
+
+        if (!existing) return reply.code(404).send(fail('Ticket no encontrado', 'TS', 404))
+
+        const groupPerms = request.user.groupPermissions?.[String(existing.grupo_id)] ?? []
+        const canEdit    = groupPerms.includes('ticket:edit')
+
+        if (!canEdit) {
+            return reply.code(403).send(fail('Sin permiso para editar este ticket (se requiere ticket:edit)', 'TS', 403))
         }
+
         const { titulo, descripcion, prioridad, asignado_a, fecha_limite } = request.body
         const { data, error } = await supabase
             .from('tickets')
@@ -116,10 +149,23 @@ async function ticketsRoutes(fastify) {
     fastify.patch('/:id/estado', {
         schema: { body: estadoBody },
     }, async (request, reply) => {
-        if (!request.user.permissions.includes('ticket:edit_state')) {
-            return reply.code(403).send(fail('Sin permiso', 'TS', 403))
-        }
         const { estado_id } = request.body
+
+        // Fetch ticket to check ownership and group
+        const { data: existing } = await supabase
+            .from('tickets')
+            .select('creador_id, asignado_a, grupo_id')
+            .eq('id', request.params.id)
+            .single()
+
+        if (!existing) return reply.code(404).send(fail('Ticket no encontrado', 'TS', 404))
+
+        const groupPerms   = request.user.groupPermissions?.[String(existing.grupo_id)] ?? []
+        const canEditState = groupPerms.includes('ticket:edit_state')
+
+        if (!canEditState) {
+            return reply.code(403).send(fail('Sin permiso para cambiar el estado (se requiere ticket:edit_state)', 'TS', 403))
+        }
 
         // Verificar que el estado existe
         const { data: estado } = await supabase
@@ -150,8 +196,19 @@ async function ticketsRoutes(fastify) {
 
     // DELETE /tickets/:id — eliminar ticket
     fastify.delete('/:id', async (request, reply) => {
-        if (!request.user.permissions.includes('ticket:delete')) {
-            return reply.code(403).send(fail('Sin permiso', 'TS', 403))
+        const { data: existing } = await supabase
+            .from('tickets')
+            .select('creador_id, grupo_id')
+            .eq('id', request.params.id)
+            .single()
+
+        if (!existing) return reply.code(404).send(fail('Ticket no encontrado', 'TS', 404))
+
+        const groupPerms = request.user.groupPermissions?.[String(existing.grupo_id)] ?? []
+        const canDelete  = groupPerms.includes('ticket:delete')
+
+        if (!canDelete) {
+            return reply.code(403).send(fail('Sin permiso para eliminar este ticket (se requiere ticket:delete)', 'TS', 403))
         }
         const { error } = await supabase
             .from('tickets')
@@ -166,9 +223,22 @@ async function ticketsRoutes(fastify) {
     fastify.post('/:id/comments', {
         schema: { body: comentarioBody },
     }, async (request, reply) => {
-        if (!request.user.permissions.includes('ticket:view')) {
-            return reply.code(403).send(fail('Sin permiso', 'TS', 403))
+        // Fetch ticket to check group permissions
+        const { data: ticket } = await supabase
+            .from('tickets')
+            .select('grupo_id')
+            .eq('id', request.params.id)
+            .single()
+
+        if (!ticket) return reply.code(404).send(fail('Ticket no encontrado', 'TS', 404))
+
+        const groupPerms  = request.user.groupPermissions?.[String(ticket.grupo_id)] ?? []
+        const hasViewPerm = request.user.permissions.includes('ticket:view') || groupPerms.includes('ticket:view')
+
+        if (!hasViewPerm) {
+            return reply.code(403).send(fail('Sin permiso para comentar (se requiere ticket:view)', 'TS', 403))
         }
+
         const { texto } = request.body
         const { data, error } = await supabase
             .from('ticket_comentarios')

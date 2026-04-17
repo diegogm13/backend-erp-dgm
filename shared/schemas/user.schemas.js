@@ -53,4 +53,19 @@ const permissionsBody = {
     additionalProperties: false,
 }
 
-module.exports = { userResponse, updateUserBody, permissionsBody }
+const createUserBody = {
+    $schema: 'http://json-schema.org/draft-07/schema#',
+    title: 'CreateUserBody',
+    type: 'object',
+    required: ['nombre', 'apellido', 'email'],
+    properties: {
+        nombre:   { type: 'string', minLength: 2, maxLength: 80 },
+        apellido: { type: 'string', minLength: 2, maxLength: 80 },
+        email:    { type: 'string', format: 'email' },
+        activo:   { type: 'boolean' },
+        grupo_id: { type: 'integer' },
+    },
+    additionalProperties: false,
+}
+
+module.exports = { userResponse, updateUserBody, permissionsBody, createUserBody }

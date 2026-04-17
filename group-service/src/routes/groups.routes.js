@@ -35,23 +35,24 @@ async function groupsRoutes(fastify) {
 
     // GET /groups — grupos del usuario actual
     fastify.get('/', async (request, reply) => {
-        if (!request.user.permissions.includes('group:view')) {
-            return reply.code(403).send(fail('Sin permiso', 'GS', 403))
-        }
-
+        // Permitimos entrar a la ruta, el filtrado se encarga de la privacidad
         let query = supabase
             .from('grupos')
             .select('id, nombre, categoria, nivel, autor_id, created_at')
 
-        if (!request.user.permissions.includes('users:view')) {
+        // Si NO tiene permiso global group:view, filtramos por membresía o autoría
+        if (!request.user.permissions.includes('group:view')) {
             const { data: membresias } = await supabase
                 .from('grupo_miembros')
                 .select('grupo_id')
                 .eq('usuario_id', request.user.userId)
 
             const grupoIds = (membresias || []).map((m) => m.grupo_id)
-            if (grupoIds.length === 0) return reply.code(200).send(ok([], 'GS', 200))
-            query = query.in('id', grupoIds)
+            if (grupoIds.length > 0) {
+                query = query.or(`id.in.(${grupoIds.join(',')}),autor_id.eq.${request.user.userId}`)
+            } else {
+                query = query.eq('autor_id', request.user.userId)
+            }
         }
 
         const { data, error } = await query
@@ -66,10 +67,19 @@ async function groupsRoutes(fastify) {
         if (!request.user.permissions.includes('group:add')) {
             return reply.code(403).send(fail('Sin permiso', 'GS', 403))
         }
-        const { nombre, categoria, nivel } = request.body
+        const { nombre, categoria, nivel, autor_email } = request.body
+
+        // Resolver autor_id: si se envía autor_email y el usuario tiene permisos, buscar ese usuario
+        let autor_id = request.user.userId
+        if (autor_email && request.user.permissions.includes('users:view')) {
+            const { data: u } = await supabase
+                .from('usuarios').select('id').eq('email', autor_email).maybeSingle()
+            if (u) autor_id = u.id
+        }
+
         const { data, error } = await supabase
             .from('grupos')
-            .insert({ nombre, categoria, nivel, autor_id: request.user.userId })
+            .insert({ nombre, categoria, nivel, autor_id })
             .select('id, nombre, categoria, nivel, autor_id, created_at')
             .single()
 
@@ -81,7 +91,11 @@ async function groupsRoutes(fastify) {
     fastify.put('/:id', {
         schema: { body: createGroupBody },
     }, async (request, reply) => {
-        if (!request.user.permissions.includes('group:edit')) {
+        const { data: group } = await supabase
+            .from('grupos').select('autor_id').eq('id', request.params.id).maybeSingle()
+
+        const isAuthor = group?.autor_id === request.user.userId
+        if (!request.user.permissions.includes('group:edit') && !isAuthor) {
             return reply.code(403).send(fail('Sin permiso', 'GS', 403))
         }
         const { nombre, categoria, nivel } = request.body
@@ -98,7 +112,11 @@ async function groupsRoutes(fastify) {
 
     // DELETE /groups/:id — eliminar grupo
     fastify.delete('/:id', async (request, reply) => {
-        if (!request.user.permissions.includes('group:delete')) {
+        const { data: group } = await supabase
+            .from('grupos').select('autor_id').eq('id', request.params.id).maybeSingle()
+
+        const isAuthor = group?.autor_id === request.user.userId
+        if (!request.user.permissions.includes('group:delete') && !isAuthor) {
             return reply.code(403).send(fail('Sin permiso', 'GS', 403))
         }
         const { error } = await supabase
@@ -112,8 +130,16 @@ async function groupsRoutes(fastify) {
 
     // GET /groups/:id/members
     fastify.get('/:id/members', async (request, reply) => {
-        if (!request.user.permissions.includes('group:view')) {
-            return reply.code(403).send(fail('Sin permiso', 'GS', 403))
+        // Verificar si es miembro o tiene permiso global
+        const { data: isMember } = await supabase
+            .from('grupo_miembros')
+            .select('id')
+            .eq('grupo_id', request.params.id)
+            .eq('usuario_id', request.user.userId)
+            .maybeSingle()
+
+        if (!request.user.permissions.includes('group:view') && !isMember) {
+            return reply.code(403).send(fail('Sin permiso para ver miembros', 'GS', 403))
         }
         const { data, error } = await supabase
             .from('grupo_miembros')
@@ -128,7 +154,11 @@ async function groupsRoutes(fastify) {
     fastify.post('/:id/members', {
         schema: { body: memberBody },
     }, async (request, reply) => {
-        if (!request.user.permissions.includes('group:edit')) {
+        const { data: group } = await supabase
+            .from('grupos').select('autor_id').eq('id', request.params.id).maybeSingle()
+
+        const isAuthor = group?.autor_id === request.user.userId
+        if (!request.user.permissions.includes('group:edit') && !isAuthor) {
             return reply.code(403).send(fail('Sin permiso', 'GS', 403))
         }
         const { usuario_id } = request.body
@@ -144,7 +174,11 @@ async function groupsRoutes(fastify) {
 
     // DELETE /groups/:id/members/:userId — quitar miembro
     fastify.delete('/:id/members/:userId', async (request, reply) => {
-        if (!request.user.permissions.includes('group:edit')) {
+        const { data: group } = await supabase
+            .from('grupos').select('autor_id').eq('id', request.params.id).maybeSingle()
+
+        const isAuthor = group?.autor_id === request.user.userId
+        if (!request.user.permissions.includes('group:edit') && !isAuthor) {
             return reply.code(403).send(fail('Sin permiso', 'GS', 403))
         }
         const { error } = await supabase
@@ -159,7 +193,11 @@ async function groupsRoutes(fastify) {
 
     // GET /groups/:id/member-permissions/:userId — permisos de un miembro en un grupo
     fastify.get('/:id/member-permissions/:userId', async (request, reply) => {
-        if (!request.user.permissions.includes('group:view')) {
+        const { data: group } = await supabase
+            .from('grupos').select('autor_id').eq('id', request.params.id).maybeSingle()
+
+        const isAuthor = group?.autor_id === request.user.userId
+        if (!request.user.permissions.includes('group:view') && !isAuthor) {
             return reply.code(403).send(fail('Sin permiso', 'GS', 403))
         }
         const { data, error } = await supabase
@@ -174,7 +212,11 @@ async function groupsRoutes(fastify) {
 
     // PUT /groups/:id/member-permissions/:userId — asignar permisos a un miembro en un grupo
     fastify.put('/:id/member-permissions/:userId', async (request, reply) => {
-        if (!request.user.permissions.includes('group:edit')) {
+        const { data: group } = await supabase
+            .from('grupos').select('autor_id').eq('id', request.params.id).maybeSingle()
+
+        const isAuthor = group?.autor_id === request.user.userId
+        if (!request.user.permissions.includes('group:edit') && !isAuthor) {
             return reply.code(403).send(fail('Sin permiso', 'GS', 403))
         }
         const { permissions } = request.body ?? {}

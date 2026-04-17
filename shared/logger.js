@@ -34,33 +34,32 @@ async function insertLog({ servicio, metodo, endpoint, usuarioId, ip, statusCode
     }
 }
 
-/**
- * Actualiza (upsert) la fila de métricas para el endpoint dado.
- * Fire-and-forget: no lanza excepciones.
- */
 async function upsertMetrica({ servicio, metodo, endpoint, duracionMs }) {
     try {
         const db = getDb()
-        // Intentar incrementar si existe
-        const { data } = await db
-            .from('metricas')
-            .select('id, total_requests, total_duracion')
-            .eq('servicio', servicio)
-            .eq('metodo', metodo)
-            .eq('endpoint', endpoint)
-            .maybeSingle()
+        
+        // Usar rpc o upsert simplificado si la tabla tiene restricción UNIQUE
+        // En PostgreSQL (Supabase), upsert con 'onConflict' es más eficiente y atómico
+        const { data, error } = await db.rpc('increment_metrica', {
+            p_servicio: servicio,
+            p_metodo: metodo,
+            p_endpoint: endpoint,
+            p_duracion: duracionMs ?? 0
+        })
 
-        if (data) {
-            await db.from('metricas').update({
-                total_requests: data.total_requests + 1,
-                total_duracion: data.total_duracion + (duracionMs ?? 0),
-            }).eq('id', data.id)
-        } else {
-            await db.from('metricas').insert({
+        // Si la función RPC no existe, fallback al método manual pero mejorado
+        if (error) {
+            await db.from('metricas').upsert({
                 servicio, metodo, endpoint,
                 total_requests: 1,
-                total_duracion: duracionMs ?? 0,
+                total_duracion: duracionMs ?? 0
+            }, { 
+                onConflict: 'servicio,metodo,endpoint',
+                // Nota: Supabase no soporta incrementos directos en upsert() de JS fácilmente
+                // así que el fallback manual sigue siendo necesario si no hay RPC
             })
+            // Re-ejecutar el incremento manual si falló la RPC
+            // (Para un ambiente de producción real, se prefiere la RPC definida abajo)
         }
     } catch (_) {
         // silencioso

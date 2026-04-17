@@ -1,7 +1,7 @@
 'use strict'
 const supabase = require('../db')
 const { ok, fail } = require('../../../shared/response')
-const { updateUserBody, permissionsBody } = require('../../../shared/schemas/user.schemas')
+const { updateUserBody, permissionsBody, createUserBody } = require('../../../shared/schemas/user.schemas')
 const { insertLog, upsertMetrica } = require('../../../shared/logger')
 
 async function usersRoutes(fastify) {
@@ -31,6 +31,57 @@ async function usersRoutes(fastify) {
             endpoint: request.url.split('?')[0],
             duracionMs: Math.round(reply.elapsedTime),
         })
+    })
+
+    // POST /users — crear usuario (requiere user:add)
+    fastify.post('/', {
+        schema: { body: createUserBody },
+    }, async (request, reply) => {
+        if (!request.user.permissions.includes('user:add')) {
+            return reply.code(403).send(fail('Sin permiso', 'US', 403))
+        }
+        const bcrypt = require('bcryptjs')
+        const { nombre, apellido, email, activo = true, grupo_id } = request.body
+        const full_name = `${nombre} ${apellido}`
+
+        const { data: exists } = await supabase
+            .from('usuarios').select('id').eq('email', email).maybeSingle()
+        if (exists) return reply.code(409).send(fail('Email ya registrado', 'US', 409))
+
+        // Auto-generate unique usuario from email prefix
+        const base = email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '_')
+        let usuario = base, suffix = 1
+        while (true) {
+            const { data: taken } = await supabase
+                .from('usuarios').select('id').eq('usuario', usuario).maybeSingle()
+            if (!taken) break
+            usuario = `${base}${suffix++}`
+        }
+
+        const password_hash = await bcrypt.hash('Temp@12345', 10)
+        const { data: newUser, error } = await supabase
+            .from('usuarios')
+            .insert({ usuario, email, password_hash, full_name, activo })
+            .select('id, usuario, email, full_name, activo')
+            .single()
+        if (error) return reply.code(500).send(fail('Error al crear usuario', 'US', 500))
+
+        // Asignar permisos por defecto
+        const { data: defaultPerms } = await supabase
+            .from('permisos').select('id').in('clave', ['group:view', 'ticket:view'])
+        if (defaultPerms?.length > 0) {
+            await supabase.from('usuario_permisos').insert(
+                defaultPerms.map((p) => ({ usuario_id: newUser.id, permiso_id: p.id }))
+            )
+        }
+
+        // Añadir al grupo si se especificó
+        if (grupo_id) {
+            await supabase.from('grupo_miembros')
+                .insert({ grupo_id: Number(grupo_id), usuario_id: newUser.id })
+        }
+
+        return reply.code(201).send(ok(newUser, 'US', 201, 'Usuario creado. Contraseña temporal: Temp@12345'))
     })
 
     // GET /users — lista todos (requiere users:view)
@@ -122,6 +173,14 @@ async function usersRoutes(fastify) {
         }
 
         return reply.code(200).send(ok({ permissions: (permisoRows || []).map((p) => p.clave) }, 'US', 200))
+    })
+    // GET /permissions — lista todos los permisos disponibles en el sistema
+    fastify.get('/permissions', async (request, reply) => {
+        const { data, error } = await supabase
+            .from('permisos')
+            .select('id, clave, descripcion')
+        if (error) return reply.code(500).send(fail('Error al obtener catálogo de permisos', 'US', 500))
+        return reply.code(200).send(ok(data, 'US', 200))
     })
 }
 

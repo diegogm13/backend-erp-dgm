@@ -6,11 +6,6 @@
  * Si una ruta no aparece aquí, solo se valida el JWT (no permisos específicos).
  */
 const ROUTE_PERMISSIONS = [
-    // ── Tickets ────────────────────────────────────────
-    { method: 'POST',   pattern: /^\/tickets$/,               permission: 'ticket:add' },
-    { method: 'PUT',    pattern: /^\/tickets\/\d+$/,          permission: 'ticket:edit' },
-    { method: 'PATCH',  pattern: /^\/tickets\/\d+\/estado$/,  permission: 'ticket:edit_state' },
-    { method: 'DELETE', pattern: /^\/tickets\/\d+$/,          permission: 'ticket:delete' },
     // ── Groups ─────────────────────────────────────────
     { method: 'POST',   pattern: /^\/groups$/,                permission: 'group:add' },
     { method: 'PUT',    pattern: /^\/groups\/\d+$/,           permission: 'group:edit' },
@@ -22,6 +17,7 @@ const ROUTE_PERMISSIONS = [
     { method: 'PUT',    pattern: /^\/users\/.+$/,             permission: 'user:edit' },
     { method: 'DELETE', pattern: /^\/users\/.+$/,             permission: 'user:delete' },
     { method: 'PUT',    pattern: /^\/users\/.+\/permissions$/, permission: 'user:edit' },
+    { method: 'GET',    pattern: /^\/users\/permissions$/,    permission: null },
 ]
 
 /**

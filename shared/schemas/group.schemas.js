@@ -27,9 +27,10 @@ const createGroupBody = {
     type: 'object',
     required: ['nombre', 'categoria', 'nivel'],
     properties: {
-        nombre:    { type: 'string', minLength: 2, maxLength: 100 },
-        categoria: { type: 'string', enum: ['Tecnología', 'Marketing', 'Ventas', 'Operaciones'] },
-        nivel:     { type: 'string', enum: ['Básico', 'Intermedio', 'Avanzado'] },
+        nombre:      { type: 'string', minLength: 2, maxLength: 100 },
+        categoria:   { type: 'string', enum: ['Tecnología', 'Marketing', 'Ventas', 'Operaciones'] },
+        nivel:       { type: 'string', enum: ['Básico', 'Intermedio', 'Avanzado'] },
+        autor_email: { type: 'string', format: 'email' },
     },
     additionalProperties: false,
 }
